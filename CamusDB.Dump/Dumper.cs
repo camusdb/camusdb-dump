@@ -67,6 +67,9 @@ internal sealed partial class Dumper
 
         List<string> tables = await ResolveTablesAsync(cancellationToken).ConfigureAwait(false);
 
+        if (!opts.NoData)
+            await CheckColumnTypesAsync(tables, cancellationToken).ConfigureAwait(false);
+
         if (overRest && !opts.NoData)
             restLosesJsonNull = await ProbeRestLosesJsonNullAsync(cancellationToken).ConfigureAwait(false);
 
@@ -100,7 +103,11 @@ internal sealed partial class Dumper
         NoteInlineSettings(functions, triggers);
 
         if (!opts.NoHeader)
-            WriteHeader(endpoint, protocol, tables, sequences, extensions, functions, triggers);
+        {
+            string? serverVersion = await ReadServerVersionAsync(cancellationToken).ConfigureAwait(false);
+
+            WriteHeader(endpoint, protocol, serverVersion, tables, sequences, extensions, functions, triggers);
+        }
 
         // With --all-databases the pair is not optional: each section has to create its database and then
         // point the client at it, or everything that follows would land in whichever database the client
@@ -392,14 +399,73 @@ internal sealed partial class Dumper
             output.WriteLine();
     }
 
-    private void WriteHeader(
-        string endpoint, string protocol, List<string> tables, List<SequenceInfo> sequences, List<ExtensionInfo> extensions, List<FunctionInfo> functions,
-        List<TriggerInfo> triggers)
-    {
-        string version = typeof(Dumper).Assembly.GetName().Version?.ToString(3) ?? "";
+    /// <summary>The version of this tool, as the header and the errors name it.</summary>
+    private static string ToolVersion => typeof(Dumper).Assembly.GetName().Version?.ToString(3) ?? "";
 
-        output.WriteLine($"-- camus-dump {version}");
+    /// <summary>
+    /// Stops the dump of this database, before its first line, when a table has a column of a type that
+    /// this tool does not know. See <see cref="ColumnTypeCatalog"/>. Without this check, a column type
+    /// newer than the tool could be dumped as NULL with no error.
+    /// </summary>
+    /// <exception cref="DumpException">A column has a type that this tool does not know.</exception>
+    private async Task CheckColumnTypesAsync(List<string> tables, CancellationToken cancellationToken)
+    {
+        foreach (string table in tables)
+        {
+            List<ColumnTypeInfo> columns = await ColumnTypeCatalog.ReadAsync(CreateCommand, table, cancellationToken).ConfigureAwait(false);
+
+            if (ColumnTypeCatalog.FindUnknown(columns) is not { } unknown)
+                continue;
+
+            throw new DumpException(
+                $"table '{table}' has the column '{SafeForComment(unknown.Field)}' of type {SafeForComment(unknown.Type)}, which camus-dump {ToolVersion} " +
+                "does not know, so it cannot write the values of that column. Update camus-dump (dotnet tool update -g CamusDB.Dump). " +
+                "To dump the other tables, leave out this one with --exclude-table. To dump the table definitions without rows, use --no-data.");
+        }
+    }
+
+    /// <summary>
+    /// The version that the server reports in its node stats, or null when it does not report one. With
+    /// authentication on, node stats need a superuser or the MONITOR privilege, and a server older than
+    /// node stats does not have the call. The version is information for the header only, so no failure
+    /// here stops the dump.
+    /// </summary>
+    private async Task<string?> ReadServerVersionAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            CamusNodeStats stats = await connection.GetNodeStatsAsync(cancellationToken).ConfigureAwait(false);
+
+            return string.IsNullOrWhiteSpace(stats.Node.Version) ? null : SafeForComment(stats.Node.Version);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Server text for a <c>--</c> comment line or an error. A dump runs as SQL when it is restored, and a
+    /// line break would end the comment and make the rest of the text a statement. So each character
+    /// that is not printable ASCII becomes <c>?</c>, and the text is cut to 100 characters.
+    /// </summary>
+    private static string SafeForComment(string text)
+    {
+        StringBuilder sb = new(Math.Min(text.Length, 100));
+
+        foreach (char c in text.AsSpan(0, Math.Min(text.Length, 100)))
+            sb.Append(c is >= ' ' and <= '~' ? c : '?');
+
+        return sb.ToString();
+    }
+
+    private void WriteHeader(
+        string endpoint, string protocol, string? serverVersion, List<string> tables, List<SequenceInfo> sequences, List<ExtensionInfo> extensions,
+        List<FunctionInfo> functions, List<TriggerInfo> triggers)
+    {
+        output.WriteLine($"-- camus-dump {ToolVersion}");
         output.WriteLine($"-- Host: {endpoint}    Database: {database}    Protocol: {protocol}");
+        output.WriteLine($"-- Server version: {serverVersion ?? "unknown (the server did not answer the node stats call)"}");
         output.WriteLine($"-- Tables: {(tables.Count == 0 ? "(none)" : string.Join(", ", tables))}");
 
         if (sequences.Count > 0)

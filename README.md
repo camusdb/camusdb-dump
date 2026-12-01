@@ -15,6 +15,14 @@
 dotnet tool install --global CamusDB.Dump
 ```
 
+`dotnet tool install` does not update a tool that is already installed. To get the latest version, use:
+
+```shell
+dotnet tool update --global CamusDB.Dump
+```
+
+Use a version that is not older than the server. A column type that is newer than `camus-dump` stops the dump with an error.
+
 ## Quick start
 
 ```shell
@@ -115,7 +123,7 @@ By default, the dump reads every table as of one second before it starts, and re
 | `--if-not-exists` | Use `CREATE TABLE IF NOT EXISTS`, to replay onto an existing schema. |
 | `--create-database` | Add `CREATE DATABASE IF NOT EXISTS` and `USE`. Implied by `-A`. |
 | `--defer-indexes` | Create each table's indexes after its rows instead of before. |
-| `--strict` | Fail on a value that has no SQL literal (a column type this version does not know) instead of dumping it as `NULL` with a warning. A non-finite float (`NaN`, `±Infinity`) is not such a value: it is written as `CAST('NaN' AS float64)`. |
+| `--strict` | Fail on a value that has no SQL literal instead of dumping it as `NULL` with a warning. A column type that this version does not know stops the dump before it starts, with or without `--strict`. A non-finite float (`NaN`, `±Infinity`) is not such a value: it is written as `CAST('NaN' AS float64)`. |
 | `--no-header` | Leave out the comment header and the `-- Dump completed` footer. |
 | `--no-progress` | Hide the progress bars shown when writing to a file. |
 
