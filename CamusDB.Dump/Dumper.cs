@@ -588,6 +588,12 @@ internal sealed partial class Dumper
     /// builds. A server that predates <c>WITHOUT INDEXES</c> rejects the statement; the dump then
     /// falls back to the full DDL and warns, because continuing silently would produce a file whose
     /// <c>--defer-indexes</c> is inert — the very defect this option was fixed for.
+    ///
+    /// <para>Only a syntax error (<c>CADB0406</c>) means the server lacks the clause: every server
+    /// version reports an unknown clause that way. Any other error is a failure to show this table,
+    /// such as a default the server cannot render, and it stops the dump with its own message. A
+    /// broader catch reported it as <c>defer-indexes-unsupported</c>, turned deferral off for the
+    /// rest of the dump, and then failed on the same error.</para>
     /// </summary>
     private async Task<CamusDataReader> ReadTableDefinitionAsync(string table, CancellationToken cancellationToken)
     {
@@ -601,7 +607,7 @@ internal sealed partial class Dumper
 
                 return await deferred.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (CamusException)
+            catch (CamusException exception) when (exception.Code == "CADB0406")
             {
                 serverRendersIndexFreeDdl = false;
 
