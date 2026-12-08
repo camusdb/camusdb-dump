@@ -100,13 +100,15 @@ internal sealed partial class Dumper
         List<FunctionInfo> functions = await ReadFunctionsAsync(cancellationToken).ConfigureAwait(false);
         List<TriggerInfo> triggers = await ReadTriggersAsync(tables, cancellationToken).ConfigureAwait(false);
 
-        NoteInlineSettings(functions, triggers);
+        List<ProcedureInfo> procedures = await ReadProceduresAsync(cancellationToken).ConfigureAwait(false);
+
+        NoteInlineSettings(functions, triggers, procedures);
 
         if (!opts.NoHeader)
         {
             string? serverVersion = await ReadServerVersionAsync(cancellationToken).ConfigureAwait(false);
 
-            WriteHeader(endpoint, protocol, serverVersion, tables, sequences, extensions, functions, triggers);
+            WriteHeader(endpoint, protocol, serverVersion, tables, sequences, extensions, functions, triggers, procedures);
         }
 
         // With --all-databases the pair is not optional: each section has to create its database and then
@@ -128,6 +130,10 @@ internal sealed partial class Dumper
             // After the tables, whose column defaults may draw from them. An owned sequence goes with its table.
             foreach (SequenceInfo sequence in freeStanding)
                 output.WriteLine(SequenceCatalog.DropStatement(sequence));
+
+            // Before the functions, which a procedure's body may call.
+            foreach (ProcedureInfo procedure in procedures)
+                output.WriteLine(ProcedureCatalog.DropStatement(procedure));
 
             // After the tables, whose CHECK constraints may call them, and before the extensions: the
             // server refuses to drop a function that a table or a view still calls.
@@ -202,6 +208,9 @@ internal sealed partial class Dumper
         // After every table and its rows: a trigger that existed during the load would fire for each
         // loaded row, and its SQL can write a table that comes later in the dump.
         WriteStatements(triggers.Select(TriggerCatalog.CreateStatement));
+
+        // After the functions, which a procedure's body may call. Nothing else in the dump needs a procedure.
+        WriteStatements(procedures.SelectMany(ProcedureCatalog.CreateStatements));
 
         if (!opts.NoHeader)
             WriteFooter();
@@ -295,11 +304,12 @@ internal sealed partial class Dumper
 
     /// <summary>
     /// Tells the user which server settings the load needs. A CamusDB server refuses
-    /// <c>CREATE FUNCTION ... LANGUAGE csharp</c> and <c>CREATE TRIGGER ... LANGUAGE csharp</c> unless
-    /// <c>inline_functions_enabled</c> and <c>inline_triggers_enabled</c> are set, and the default
-    /// configuration sets neither. Without them the load stops at the first such statement.
+    /// <c>CREATE FUNCTION</c>, <c>CREATE TRIGGER</c> and <c>CREATE PROCEDURE</c> with
+    /// <c>LANGUAGE csharp</c> unless <c>inline_functions_enabled</c>, <c>inline_triggers_enabled</c> and
+    /// <c>inline_procedures_enabled</c> are set, and the default configuration sets none of them. Without
+    /// them the load stops at the first such statement.
     /// </summary>
-    private void NoteInlineSettings(List<FunctionInfo> functions, List<TriggerInfo> triggers)
+    private void NoteInlineSettings(List<FunctionInfo> functions, List<TriggerInfo> triggers, List<ProcedureInfo> procedures)
     {
         List<string> settings = [];
 
@@ -308,6 +318,9 @@ internal sealed partial class Dumper
 
         if (triggers.Any(t => string.Equals(t.Form, "csharp", StringComparison.OrdinalIgnoreCase)))
             settings.Add("inline_triggers_enabled");
+
+        if (procedures.Count > 0)
+            settings.Add("inline_procedures_enabled");
 
         if (settings.Count == 0)
             return;
@@ -358,6 +371,40 @@ internal sealed partial class Dumper
                 "and their SQL runs with that user's rights. Check each body before you load the dump, or leave out the trigger.");
 
         return triggers;
+    }
+
+    /// <summary>
+    /// The inline procedures the dump creates (see <see cref="ProcedureCatalog"/>). Read only when the dump
+    /// writes table definitions, like the functions. A user who may not read <c>SHOW PROCEDURES</c> gets a
+    /// dump without procedures, and the dump says so once, as it does when a procedure has no owner on the
+    /// source.
+    /// </summary>
+    private async Task<List<ProcedureInfo>> ReadProceduresAsync(CancellationToken cancellationToken)
+    {
+        if (opts.NoCreateTable)
+            return [];
+
+        List<ProcedureInfo>? procedures = await ProcedureCatalog.ReadAsync(CreateCommand, cancellationToken).ConfigureAwait(false);
+
+        if (procedures is null)
+        {
+            warnings.Note(
+                "procedures-unreadable",
+                "SHOW PROCEDURES was refused (it requires SELECT or CREATE on the database), so the dump creates no inline procedures; " +
+                "run CREATE PROCEDURE for each one on the target after loading the dump.");
+            return [];
+        }
+
+        List<string> ownerless = procedures.Where(ProcedureCatalog.HasNoOwner).Select(p => p.Name).ToList();
+
+        if (ownerless.Count > 0)
+            warnings.Note(
+                "procedures-without-owner",
+                $"The inline procedures {string.Join(", ", ownerless)} had no owner, because they were created while authentication was off; " +
+                "with authentication on, the source server refuses their SQL (CADB0852). The user who loads the dump owns them on the target, " +
+                "and their SQL runs with that user's rights. Check each body before you load the dump, or leave out the procedure.");
+
+        return procedures;
     }
 
     /// <summary>
@@ -461,7 +508,7 @@ internal sealed partial class Dumper
 
     private void WriteHeader(
         string endpoint, string protocol, string? serverVersion, List<string> tables, List<SequenceInfo> sequences, List<ExtensionInfo> extensions,
-        List<FunctionInfo> functions, List<TriggerInfo> triggers)
+        List<FunctionInfo> functions, List<TriggerInfo> triggers, List<ProcedureInfo> procedures)
     {
         output.WriteLine($"-- camus-dump {ToolVersion}");
         output.WriteLine($"-- Host: {endpoint}    Database: {database}    Protocol: {protocol}");
@@ -479,6 +526,9 @@ internal sealed partial class Dumper
 
         if (triggers.Count > 0)
             output.WriteLine($"-- Triggers: {string.Join(", ", triggers.Select(t => t.Table + "." + t.Name))} (created after the rows; an inline trigger needs inline_triggers_enabled on the target)");
+
+        if (procedures.Count > 0)
+            output.WriteLine($"-- Procedures: {string.Join(", ", procedures.Select(p => p.Name))} (the target server needs inline_procedures_enabled)");
 
         if (opts.AllDatabases)
             output.WriteLine($"-- One section of an --all-databases dump. The USE below switches to {database}; a client that does not read USE has to connect to it directly.");

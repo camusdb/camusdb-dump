@@ -209,11 +209,12 @@ The dump creates the inline functions of the database again with the statement o
 
 ## Server settings for inline code
 
-The default server configuration does not accept inline C# code. Before you load a dump that has inline functions or inline triggers, set these keys in the configuration of the target server:
+The default server configuration does not accept inline C# code. Before you load a dump that has inline functions, inline triggers or inline procedures, set these keys in the configuration of the target server:
 
 ```yaml
 inline_functions_enabled: true   # CREATE FUNCTION ... LANGUAGE csharp
 inline_triggers_enabled: true    # CREATE TRIGGER ... LANGUAGE csharp
+inline_procedures_enabled: true  # CREATE PROCEDURE ... LANGUAGE csharp
 ```
 
 Without them, the load stops at the first such statement. The dump warns once and names the settings that it needs.
@@ -228,6 +229,17 @@ The dump creates the row triggers of the dumped tables again with the statement 
 - A trigger created while authentication was off has no owner. With authentication on, the server refuses the SQL of such a trigger (`CADB0846`). On the target, the user who loads the dump owns the trigger, and its SQL runs with that user's rights. The dump warns once and names these triggers. Examine each body before you load the dump.
 - The list comes from `SHOW TRIGGERS`, which needs `SELECT` or `ALTER` on the database. For any other user the dump carries no triggers and warns once. A server older than `SHOW TRIGGERS` answers with an error, and the dump then carries no triggers and does not warn.
 - `--no-create-table` leaves out the triggers. `--add-drop-table` writes no `DROP TRIGGER`, because a trigger goes with its table. The triggers of a table that `--table` or `--exclude-table` leaves out are not in the dump.
+
+## Inline procedures
+
+The dump creates the inline procedures of the database again with the statement of `SHOW CREATE PROCEDURE`, after the last table and the triggers. The server compiles a body when it creates the procedure. A body can call the inline functions, which the dump creates first.
+
+- A procedure is written as `LANGUAGE csharp AS $$ ... $$`, with its whole C# body. The body holds semicolons, so load the dump with a client that reads the text between two equal dollar quotes as one statement. The target server needs `inline_procedures_enabled` (see [Server settings for inline code](#server-settings-for-inline-code)).
+- A procedure of an extension is part of the extension, which the dump installs. The dump writes no statement for it.
+- The SQL of a procedure runs with its owner's rights, and the user who loads the dump owns a procedure that `CREATE PROCEDURE` made. The dump writes `ALTER PROCEDURE ... OWNER TO` after every procedure that has an owner, so the rights do not change with the user who loads the dump. That statement needs the owner to exist on the target, and the loading user to be a superuser or that owner. If the statement fails, the loading user still owns the procedure: create the owner and run the statement again, or drop the procedure.
+- A procedure created while authentication was off has no owner. With authentication on, the server refuses the SQL of such a procedure (`CADB0852`). On the target, the user who loads the dump owns the procedure, and its SQL runs with that user's rights. The dump warns once and names these procedures. Examine each body before you load the dump.
+- The list comes from `SHOW PROCEDURES`, which needs `SELECT` or `CREATE` on the database. For any other user the dump carries no procedures and warns once. A server older than inline procedures answers with an error, and the dump then carries no procedures and does not warn.
+- `--no-create-table` leaves out the procedures. `--add-drop-table` drops them with `DROP PROCEDURE IF EXISTS` after the tables and before the functions.
 
 ## Foreign keys
 
