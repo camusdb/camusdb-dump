@@ -5,6 +5,8 @@ VisualStudioVersion = 17.8.34309.116
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "CamusDB.Dump", "CamusDB.Dump\CamusDB.Dump.csproj", "{00B24453-7D3D-4ABE-A7F9-C9B5C5598B6B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CamusDB.Dump.Tests", "CamusDB.Dump.Tests\CamusDB.Dump.Tests.csproj", "{06577C51-7196-4797-8CAD-D750CDEA3E9D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -15,6 +17,10 @@ Global
 		{00B24453-7D3D-4ABE-A7F9-C9B5C5598B6B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{00B24453-7D3D-4ABE-A7F9-C9B5C5598B6B}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{00B24453-7D3D-4ABE-A7F9-C9B5C5598B6B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{06577C51-7196-4797-8CAD-D750CDEA3E9D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{06577C51-7196-4797-8CAD-D750CDEA3E9D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{06577C51-7196-4797-8CAD-D750CDEA3E9D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{06577C51-7196-4797-8CAD-D750CDEA3E9D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

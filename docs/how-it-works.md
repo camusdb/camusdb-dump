@@ -86,6 +86,17 @@ Three limits come with it, and the export states each one in a comment at the to
 
 `--all-users` needs a superuser. `--users` needs one too, except for reading your own account.
 
+The grants include `EXECUTE` on an extension, a function or a procedure. What every user may execute (`PUBLIC`) is not a grant of an account. It is part of each database, and the dump of the database sets it; see [EXECUTE for every user](#execute-for-every-user).
+
+The export leaves out some grants that it reads. It names each one in a warning, on standard error and as a `-- WARNING:` line at the top of the grants block. An account whose grants were all left out says `no grants written` instead of `no grants`.
+
+- **A grant on a dropped object.** The server keeps the grant of a dropped extension, function or procedure, and `SHOW GRANTS` lists it with the privileges `EXECUTE (routine dropped)`, also when a new object has the same name now. A restored `GRANT` would give the new object to the user, so the export leaves the grant out. If the user needs the new object, grant it again after the restore.
+- **A grant on a procedure with no owner.** With authentication on, the source refuses the SQL of an inline procedure with no owner, also to a user who may call it. On the target, the user who loads the dump owns the procedure, so a restored `GRANT EXECUTE ON PROCEDURE` would let the user run its SQL with the rights of that user, usually an administrator. The export leaves out every such grant, and names the procedure and the users. Give the procedure an owner on the target with `ALTER PROCEDURE ... OWNER TO`, then grant `EXECUTE` again.
+- **A grant on a procedure whose owner the export cannot read.** The export reads the owners with `SHOW PROCEDURES` in each database that such a grant names, also a database that the run does not dump. `SHOW PROCEDURES` needs `SELECT` or `CREATE` on the database. When it is refused, when the database does not open, or when the list does not have the procedure, the export cannot tell whether the procedure has an owner. It leaves the grant out, and the warning says why. A grant that is missing can be given again. A grant that hands an administrator's rights to a user does not show anywhere.
+- **The account `public`.** An older server accepted an account with that name, in any case. A current server takes `PUBLIC` as every user in `GRANT` and `REVOKE EXECUTE`, and refuses `CREATE USER public`. The export leaves out the account and all its grants. Create the account under another name on the target, and grant it again. With `--users`, the export does not read the grants of that name, because `SHOW GRANTS FOR PUBLIC` lists what every user may execute.
+
+Any other privilege or object that the export does not know stops the run, as before.
+
 ## Point in time
 
 By default the dump does **not** read the latest data. It fixes an instant when it starts — a second behind the wall clock, to stay clear of the server's own clock — and reads every table as of that instant with CamusDB's [`AS OF SYSTEM TIME`](https://github.com/camusdb/camusdb/blob/main/docs/time-travel-reads.md) clause. Without that, a row written between the first table's scan and the last one's lands in the dump without whatever it referenced in a table already written, and the dump restores into a state the database was never in.
@@ -206,6 +217,35 @@ The dump creates the inline functions of the database again with the statement o
 - The user who loads the dump owns the functions it creates. When a function had another owner, the dump writes `ALTER FUNCTION ... OWNER TO` after it. That statement needs the owner to exist on the target, and the loading user to be a superuser.
 - The list comes from `SHOW FUNCTIONS`, which needs `SELECT` or `CREATE` on the database. For any other user the dump carries no functions and warns once.
 - `--no-create-table` leaves out the functions. `--add-drop-table` drops them with `DROP FUNCTION IF EXISTS` after the tables. The server refuses to drop a function that a view, or a trigger of a table outside the dump, still calls.
+
+## EXECUTE for every user
+
+On a new database object, every user may execute a function, and nobody but the owner and superusers may execute a procedure. `GRANT` and `REVOKE EXECUTE ... PUBLIC` change that. The dump writes the statement for each extension, function and procedure whose state is not the default:
+
+```sql
+REVOKE EXECUTE ON FUNCTION `salary_band` FROM PUBLIC;
+GRANT EXECUTE ON PROCEDURE `transfer` TO PUBLIC;
+```
+
+- The state comes from `SHOW GRANTS FOR PUBLIC`. A server without the `EXECUTE` privilege has the default for each object, and the dump writes no statement. A dump with only defaults loads on such a server too.
+- The statement of a function comes before its `OWNER TO`, so the user who loads the dump can run it as the owner. A user who is not a superuser then needs `EXECUTE` to load a table whose CHECK constraint or column default calls a closed function of another owner. Load such a dump as a superuser.
+- The statement of a procedure comes after its `OWNER TO`, because the SQL of a procedure runs with the owner's rights.
+- A procedure with no owner stays closed on the target, also when it was open to every user. The dump warns once and names these procedures. The account export leaves out the grants of named users on such a procedure for the same reason; see [Users and grants](#users-and-grants).
+
+Each object that has such a statement is created in one transaction with it, and with its `OWNER TO`:
+
+```sql
+BEGIN;
+CREATE FUNCTION salary_band(...) RETURNS INT64 LANGUAGE csharp AS $$ ... $$;
+REVOKE EXECUTE ON FUNCTION `salary_band` FROM PUBLIC;
+ALTER FUNCTION `salary_band` OWNER TO `payroll`;
+COMMIT;
+```
+
+- **The target needs `transactional_ddl_enabled` on** (the default) for a closed object to be created closed. The server then makes the statements of the transaction one change. No other session can call the function before the `REVOKE`, and a load that stops in the middle leaves no object.
+- **With `transactional_ddl_enabled` off**, the statements between `BEGIN` and `COMMIT` still run, but each one commits at once. For a short time between `CREATE` and `REVOKE`, every user can call a closed function or the functions of a closed extension. A load that stops between the two leaves the object open. Turn the setting on for the load (`SET CLUSTER SETTING transactional_ddl_enabled = true`), or check `SHOW GRANTS FOR PUBLIC` on the target after the load.
+- The client must run `BEGIN` and `COMMIT` as a transaction, and send the statements between them in it, as camus-cli does. camus-cli must also send `GRANT` and `REVOKE EXECUTE` on an extension, a function or a procedure to the current database, in the open transaction. An older camus-cli sends them to the server with no database, and the load stops at the first one.
+- Each transaction holds one object, and commits before the next one, so an object can depend on one that the dump created before it. No transaction holds a `USE`, which camus-cli refuses in a transaction. An object whose state is the default gets no transaction, so the dump of a database with only defaults is the same as before.
 
 ## Server settings for inline code
 

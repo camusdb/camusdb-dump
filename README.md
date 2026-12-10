@@ -143,6 +143,9 @@ Feed the dump to a CamusDB SQL client such as [`camus-cli`](https://github.com/c
   ```
 
   Passwords and superuser status are not exported. A restored account cannot log in until you run `ALTER USER name IDENTIFIED BY '…';`.
+
+  Some grants are left out on purpose, and the dump names each one in a warning and at the top of the grants block: a grant on a dropped function, procedure or extension, a grant on a procedure that has no owner (or whose owner the dump cannot read), and an account named `public`. Grant them again by hand after the restore.
+- **Functions, extensions and procedures that the source closed or opened** with `GRANT`/`REVOKE EXECUTE ... PUBLIC` are each created in one `BEGIN` … `COMMIT` with that statement. Keep `transactional_ddl_enabled` on (the default) on the target while you load the dump: with it off, each statement commits at once, and a closed function is open to every user for a short time during the restore. The client must run `BEGIN` and `COMMIT` as a transaction, as `camus-cli` does, and send `GRANT`/`REVOKE EXECUTE` to the current database.
 - **A complete dump** ends with one `-- Dump completed` comment per database. Check for it when a dump was streamed somewhere that keeps partial uploads.
 
 ## Limitations

@@ -42,6 +42,12 @@ internal sealed class DumpSession
     /// <summary>Written at the end to standard error, so warnings survive a dump sent to standard output.</summary>
     private readonly List<(string Database, DumpWarnings Warnings)> collected = [];
 
+    /// <summary>
+    /// What the account export leaves out (see <see cref="UserDumper"/>). Kept apart from the databases, because
+    /// it belongs to none of them, and each warning names its account. Written at the end with the others.
+    /// </summary>
+    private readonly DumpWarnings accountWarnings;
+
     /// <summary>Guards the shared-directory warning, which belongs in the output once per run.</summary>
     private bool directoryWarned;
 
@@ -54,6 +60,7 @@ internal sealed class DumpSession
     public DumpSession(Options opts)
     {
         this.opts = opts;
+        accountWarnings = new DumpWarnings(opts.Strict);
     }
 
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
@@ -78,7 +85,7 @@ internal sealed class DumpSession
             // Read before any output file is opened, so a run that cannot read the accounts fails
             // before it writes a dump that would be missing them.
             UserExport? users = opts.AllUsers || opts.Users.Any()
-                ? await UserDumper.FetchAsync(opts, cancellationToken).ConfigureAwait(false)
+                ? await UserDumper.FetchAsync(opts, accountWarnings, cancellationToken).ConfigureAwait(false)
                 : null;
 
             if (users is not null && !string.IsNullOrEmpty(opts.OutputDirectory))
@@ -462,6 +469,8 @@ internal sealed class DumpSession
     private void ReportWarnings()
     {
         bool several = collected.Count > 1;
+
+        accountWarnings.Report(Console.Error);
 
         foreach ((string database, DumpWarnings warnings) in collected)
             warnings.Report(Console.Error, several ? database : null);

@@ -104,6 +104,17 @@ internal static class ExtensionCatalog
         "CREATE EXTENSION " + SqlLiteral.Identifier(extension.Name, "extension") + " VERSION " + SqlLiteral.Quote(extension.Version) + ";";
 
     /// <summary>
+    /// The <c>CREATE EXTENSION</c> of <paramref name="extension"/>, and the statement for <c>PUBLIC</c> of
+    /// <see cref="PublicExecuteCatalog"/> when there is one. The two are then one transaction, so that no other
+    /// session can call a function of a closed extension before the <c>REVOKE</c> (see
+    /// <see cref="PublicExecuteCatalog.InOneTransaction"/>).
+    /// </summary>
+    public static IEnumerable<string> CreateStatements(ExtensionInfo extension, string? publicExecute) =>
+        PublicExecuteCatalog.InOneTransaction(
+            publicExecute is null ? [CreateStatement(extension)] : [CreateStatement(extension), publicExecute],
+            publicExecute);
+
+    /// <summary>
     /// The <c>DROP EXTENSION IF EXISTS</c> that <c>--add-drop-table</c> writes, after the tables are dropped.
     /// The IF EXISTS form lets the dump load into a database that does not have the extension; a server
     /// older than that form refuses it as a syntax error.

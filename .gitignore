@@ -1,5 +1,7 @@
 CamusDB.Dump/bin
 CamusDB.Dump/obj
+CamusDB.Dump.Tests/bin
+CamusDB.Dump.Tests/obj
 CamusDB.Dump/.vs
 CamusDB.Dump/nupkg/
 .DS_Store

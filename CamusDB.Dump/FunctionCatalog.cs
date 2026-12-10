@@ -92,11 +92,25 @@ internal static class FunctionCatalog
     /// <summary>
     /// The statements that create <paramref name="function"/> again: the server's own
     /// <c>CREATE FUNCTION</c>, and <c>ALTER FUNCTION ... OWNER TO</c> when the function has an owner
-    /// that is not <paramref name="dumpUser"/>, the user the dump connected as.
+    /// that is not <paramref name="dumpUser"/>, the user the dump connected as. With a statement for
+    /// <c>PUBLIC</c>, they are one transaction, so that no other session can call a closed function before the
+    /// <c>REVOKE</c> (see <see cref="PublicExecuteCatalog.InOneTransaction"/>).
     /// </summary>
-    public static IEnumerable<string> CreateStatements(FunctionInfo function, string? dumpUser)
+    /// <param name="function">The function.</param>
+    /// <param name="dumpUser">The user the dump connected as.</param>
+    /// <param name="publicExecute">
+    /// The <c>REVOKE EXECUTE</c> of <see cref="PublicExecuteCatalog"/>, or null. It comes before the new owner,
+    /// because the user who loads the dump can then run it as the owner, and need not be a superuser for it.
+    /// </param>
+    public static IEnumerable<string> CreateStatements(FunctionInfo function, string? dumpUser, string? publicExecute) =>
+        PublicExecuteCatalog.InOneTransaction(Statements(function, dumpUser, publicExecute), publicExecute);
+
+    private static IEnumerable<string> Statements(FunctionInfo function, string? dumpUser, string? publicExecute)
     {
         yield return function.CreateStatement.TrimEnd().TrimEnd(';') + ";";
+
+        if (publicExecute is not null)
+            yield return publicExecute;
 
         if (!string.IsNullOrEmpty(function.Owner) && !string.Equals(function.Owner, dumpUser, StringComparison.OrdinalIgnoreCase))
             yield return "ALTER FUNCTION " + SqlLiteral.Identifier(function.Name, "function") + " OWNER TO " + SqlLiteral.Identifier(function.Owner, "user") + ";";

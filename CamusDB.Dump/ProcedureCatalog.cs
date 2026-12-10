@@ -48,6 +48,35 @@ internal static class ProcedureCatalog
     /// </summary>
     public static async Task<List<ProcedureInfo>?> ReadAsync(Func<string, CamusCommand> createCommand, CancellationToken cancellationToken)
     {
+        List<(string Name, string? Owner)>? listed = await ListAsync(createCommand, cancellationToken).ConfigureAwait(false);
+
+        if (listed is null)
+            return null;
+
+        List<ProcedureInfo> procedures = new(listed.Count);
+
+        foreach ((string name, string? owner) in listed.OrderBy(p => p.Name, StringComparer.Ordinal))
+        {
+            using CamusCommand cmd = createCommand("SHOW CREATE PROCEDURE " + SqlLiteral.Identifier(name, "procedure"));
+            using CamusDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || Text(reader, "create procedure") is not { Length: > 0 } statement)
+                throw new DumpException($"SHOW CREATE PROCEDURE {name} returned no statement.");
+
+            procedures.Add(new ProcedureInfo(name, owner, statement));
+        }
+
+        return procedures;
+    }
+
+    /// <summary>
+    /// The inline procedures of the database and their owners, from <c>SHOW PROCEDURES</c> alone, or null when
+    /// the server refuses the statement to this user. A server older than inline procedures has none. Any other
+    /// error from the server ends the dump. The account export reads the owners this way too (see
+    /// <see cref="ProcedureOwners"/>).
+    /// </summary>
+    public static async Task<List<(string Name, string? Owner)>?> ListAsync(Func<string, CamusCommand> createCommand, CancellationToken cancellationToken)
+    {
         List<(string Name, string? Owner)> listed = [];
 
         try
@@ -77,32 +106,32 @@ internal static class ProcedureCatalog
             return [];
         }
 
-        List<ProcedureInfo> procedures = new(listed.Count);
-
-        foreach ((string name, string? owner) in listed.OrderBy(p => p.Name, StringComparer.Ordinal))
-        {
-            using CamusCommand cmd = createCommand("SHOW CREATE PROCEDURE " + SqlLiteral.Identifier(name, "procedure"));
-            using CamusDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-
-            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || Text(reader, "create procedure") is not { Length: > 0 } statement)
-                throw new DumpException($"SHOW CREATE PROCEDURE {name} returned no statement.");
-
-            procedures.Add(new ProcedureInfo(name, owner, statement));
-        }
-
-        return procedures;
+        return listed;
     }
 
     /// <summary>
     /// The statements that create <paramref name="procedure"/> again: the server's own
-    /// <c>CREATE PROCEDURE</c>, and <c>ALTER PROCEDURE ... OWNER TO</c> when the procedure has an owner.
+    /// <c>CREATE PROCEDURE</c>, and <c>ALTER PROCEDURE ... OWNER TO</c> when the procedure has an owner. With a
+    /// statement for <c>PUBLIC</c>, they are one transaction (see <see cref="PublicExecuteCatalog.InOneTransaction"/>).
     /// </summary>
-    public static IEnumerable<string> CreateStatements(ProcedureInfo procedure)
+    /// <param name="procedure">The procedure.</param>
+    /// <param name="publicExecute">
+    /// The <c>GRANT EXECUTE</c> of <see cref="PublicExecuteCatalog"/>, or null. It comes after the owner: until
+    /// then the body runs with the rights of the user who loads the dump, and a load that stops at
+    /// <c>OWNER TO</c> must not leave those rights open to every user.
+    /// </param>
+    public static IEnumerable<string> CreateStatements(ProcedureInfo procedure, string? publicExecute) =>
+        PublicExecuteCatalog.InOneTransaction(Statements(procedure, publicExecute), publicExecute);
+
+    private static IEnumerable<string> Statements(ProcedureInfo procedure, string? publicExecute)
     {
         yield return procedure.CreateStatement.TrimEnd().TrimEnd(';') + ";";
 
         if (!HasNoOwner(procedure))
             yield return "ALTER PROCEDURE " + SqlLiteral.Identifier(procedure.Name, "procedure") + " OWNER TO " + SqlLiteral.Identifier(procedure.Owner!, "user") + ";";
+
+        if (publicExecute is not null)
+            yield return publicExecute;
     }
 
     /// <summary>

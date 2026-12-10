@@ -101,6 +101,7 @@ internal sealed partial class Dumper
         List<TriggerInfo> triggers = await ReadTriggersAsync(tables, cancellationToken).ConfigureAwait(false);
 
         List<ProcedureInfo> procedures = await ReadProceduresAsync(cancellationToken).ConfigureAwait(false);
+        PublicExecuteCatalog publicExecute = await ReadPublicExecuteAsync(extensions, functions, procedures, cancellationToken).ConfigureAwait(false);
 
         NoteInlineSettings(functions, triggers, procedures);
 
@@ -154,12 +155,12 @@ internal sealed partial class Dumper
         // Before the sequences and the tables: a column default, a CHECK constraint or a trigger can use
         // an extension, and the server resolves the name when the table is created.
         if (!opts.NoCreateTable)
-            WriteStatements(extensions.Select(ExtensionCatalog.CreateStatement));
+            WriteStatements(extensions.SelectMany(extension => ExtensionCatalog.CreateStatements(extension, publicExecute.StatementFor(extension))));
 
         // After the extensions, whose names a function may not take, and before the tables, for the
         // same reason as the extensions: a CHECK constraint or a column default can call a function.
         if (!opts.NoCreateTable)
-            WriteStatements(functions.SelectMany(function => FunctionCatalog.CreateStatements(function, opts.User)));
+            WriteStatements(functions.SelectMany(function => FunctionCatalog.CreateStatements(function, opts.User, publicExecute.StatementFor(function))));
 
         WriteFreeStandingSequences(freeStanding);
 
@@ -210,7 +211,7 @@ internal sealed partial class Dumper
         WriteStatements(triggers.Select(TriggerCatalog.CreateStatement));
 
         // After the functions, which a procedure's body may call. Nothing else in the dump needs a procedure.
-        WriteStatements(procedures.SelectMany(ProcedureCatalog.CreateStatements));
+        WriteStatements(procedures.SelectMany(procedure => ProcedureCatalog.CreateStatements(procedure, publicExecute.StatementFor(procedure))));
 
         if (!opts.NoHeader)
             WriteFooter();
@@ -405,6 +406,30 @@ internal sealed partial class Dumper
                 "and their SQL runs with that user's rights. Check each body before you load the dump, or leave out the procedure.");
 
         return procedures;
+    }
+
+    /// <summary>
+    /// What every user may execute (see <see cref="PublicExecuteCatalog"/>). Read only when the dump creates
+    /// something that it applies to. The dump says once which procedures it does not open.
+    /// </summary>
+    private async Task<PublicExecuteCatalog> ReadPublicExecuteAsync(
+        List<ExtensionInfo> extensions, List<FunctionInfo> functions, List<ProcedureInfo> procedures, CancellationToken cancellationToken)
+    {
+        if (extensions.Count == 0 && functions.Count == 0 && procedures.Count == 0)
+            return PublicExecuteCatalog.Default;
+
+        PublicExecuteCatalog publicExecute = await PublicExecuteCatalog.ReadAsync(CreateCommand, cancellationToken).ConfigureAwait(false);
+
+        List<string> keptClosed = procedures.Where(p => ProcedureCatalog.HasNoOwner(p) && publicExecute.IsOpen(p)).Select(p => p.Name).ToList();
+
+        if (keptClosed.Count > 0)
+            warnings.Note(
+                "procedures-kept-closed",
+                $"The inline procedures {string.Join(", ", keptClosed)} had no owner and were open to every user. The dump does not write " +
+                "GRANT EXECUTE ... TO PUBLIC for them, because that would give every user the rights of the user who loads the dump. " +
+                "Give each one an owner on the target with ALTER PROCEDURE ... OWNER TO, then run the GRANT.");
+
+        return publicExecute;
     }
 
     /// <summary>
