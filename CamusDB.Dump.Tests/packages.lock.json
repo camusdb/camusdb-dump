@@ -29,8 +29,8 @@
       },
       "CamusDB.Client": {
         "type": "Transitive",
-        "resolved": "0.19.10",
-        "contentHash": "xrLf7quPPsWUvyB9kmh8/KDjsBOdZo0KHEN8rJyjQOBAT87EcJDwHlYdLjPwk1jwIAAaIWsOMsT39T9BzF2PSQ==",
+        "resolved": "0.21.3",
+        "contentHash": "KmyLUV2F+3ZdYIjwguuKpQTlxDyqy5jb+Ciu6CDrd4YJXFVRWq/jJlCFcYoWtqHleY/Vt+efLS3/QRtpI179Mg==",
         "dependencies": {
           "Flurl": "4.0.0",
           "Flurl.Http": "4.0.2",
@@ -143,7 +143,7 @@
       "camusdb.dump": {
         "type": "Project",
         "dependencies": {
-          "CamusDB.Client": "[0.19.10, )",
+          "CamusDB.Client": "[0.21.3, )",
           "CommandLineParser": "[2.9.1, )",
           "Spectre.Console": "[0.57.2, )"
         }
