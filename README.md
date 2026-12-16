@@ -63,7 +63,7 @@ camus-dump -e https://db1.internal:5096 -d mydb -z gzip | aws s3 cp - s3://backu
 | Option | Description |
 | --- | --- |
 | `-e`, `--endpoint` | Server endpoint, or a comma-separated pool (default `http://localhost:5096`, the gRPC port). |
-| `-d`, `--database` | Database to dump (default `test`). |
+| `-d`, `--database` | Database to dump (default `test`). `database@edition` selects one [schema edition](https://github.com/camusdb/camusdb/blob/main/docs/schema-editions.md). |
 | `-c`, `--connection-source` | Full connection string. The other options fill in only the keys it does not set. |
 | `--protocol` | `grpc` (default) or `rest`. The endpoint port must match the protocol. |
 | `--timeout` | Per-statement timeout in seconds (default `10`). |
@@ -91,7 +91,7 @@ Credentials are refused over plain `http://` to anything other than localhost. U
 | Option | Description |
 | --- | --- |
 | `-A`, `--all-databases` | Dump every database on the server. |
-| `-X`, `--exclude-database` | With `-A`, skip these databases. |
+| `-X`, `--exclude-database` | With `-A`, skip these databases. Give current names: an alias of a renamed database excludes nothing, and the dump warns. |
 | `-t`, `--table` | Dump only these tables (comma-separated, or repeat the option). |
 | `-x`, `--exclude-table` | Skip these tables. |
 | `-w`, `--where` | Dump only rows that match this SQL condition. It is passed as written, so never build it from untrusted input. |
@@ -150,6 +150,7 @@ Feed the dump to a CamusDB SQL client such as [`camus-cli`](https://github.com/c
 
 ## Limitations
 
+- A dump holds one schema edition. During a live schema migration, it holds the new edition and warns; use `-d mydb@base` to dump the previous edition, here `base`. The restored database has no named editions, so clients must connect to it with the database name alone.
 - Sequence positions and table definitions are read when the dump starts, not at `--as-of`.
 - A dump with inline C# functions, triggers or procedures loads only on a server with `inline_functions_enabled`, `inline_triggers_enabled` and `inline_procedures_enabled` set. The default server configuration leaves them off.
 - A `--where` condition or a `--table` filter can leave out rows or tables that the dumped rows reference. The restore then needs them to already exist. `camus-dump` warns when a filtered-out table is referenced.

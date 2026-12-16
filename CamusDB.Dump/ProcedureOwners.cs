@@ -107,7 +107,10 @@ internal sealed class ProcedureOwners
         {
             try
             {
-                await using CamusConnection connection = await ConnectionFactory.CreateAsync(opts, database, cancellationToken).ConfigureAwait(false);
+                // SHOW PROCEDURES gives the same answer in each schema edition, but without one the server refuses it
+                // after the deadline of a migration, and before that counts it as use of the previous edition.
+                EditionConnection opened = await EditionCatalog.OpenAsync(opts, new DatabaseSelector(database), cancellationToken).ConfigureAwait(false);
+                await using CamusConnection connection = opened.Connection;
 
                 List<(string Name, string? Owner)>? listed =
                     await ProcedureCatalog.ListAsync(sql => connection.CreateSelectCommand(sql), cancellationToken).ConfigureAwait(false);

@@ -18,7 +18,7 @@ public sealed class Options
     [Option('e', "endpoint", Required = false, HelpText = "Server endpoint, or a comma-separated pool (default: http://localhost:5096, the gRPC port).")]
     public string? Endpoint { get; set; }
 
-    [Option('d', "database", Required = false, HelpText = "Database to dump (default: test).")]
+    [Option('d', "database", Required = false, HelpText = "Database to dump (default: test). Use database@edition to dump one schema edition of it; without one, a dump during a schema migration holds the new edition.")]
     public string? Database { get; set; }
 
     [Option('A', "all-databases", Required = false, HelpText = "Dump every database on the server instead of just one.")]

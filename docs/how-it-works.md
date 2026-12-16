@@ -26,7 +26,41 @@ Every database is read as of the same instant, since the point in time is fixed 
 
 Each section opens with `CREATE DATABASE IF NOT EXISTS` and a `USE`, whether or not `--create-database` was passed, so one file restores every database in turn. `USE` is not server-side SQL — CamusDB's parser rejects it — but a client reads it and points the statements that follow at that database, which is how [`camus-cli`](https://github.com/camusdb/camussqlsh) takes the whole file. Against a client that does not, dump with `--output-directory`: it writes `<database>.sql` per database, so each file goes back on its own with `-d` pointing at the matching database.
 
+`--exclude-database` takes the names that `SHOW DATABASES` lists. A name that matches none of them excludes nothing, so the dump warns. The usual cause is a database that was renamed with `WITH (ALIAS = true)`: its old name still works in a connection, also with `--database`, but the list has only the current name. `SHOW DATABASE ALIASES` lists the old names.
+
 The other options apply per database. `-t`/`-x` match table names in every one of them, and `-w` filters rows in every table it names — a condition that references a column only some tables have will fail on the others.
+
+## Schema editions
+
+A [schema edition](https://github.com/camusdb/camusdb/blob/main/docs/schema-editions.md) is a named version of the catalog of a database. During a migration, a database has two of them: the previous edition with the old names, types and columns, and the new edition. A dump holds one edition.
+
+```shell
+# During a migration from base to v2: the new edition, with a warning
+camus-dump -d shop
+
+# The same edition, by name
+camus-dump -d shop@v2
+
+# The previous edition
+camus-dump -d shop@base
+```
+
+When `--database` names no edition, the dump reads `SHOW EDITIONS`. If an edition is `Active`, the dump selects it, and the header shows it (`Database: shop@v2`). `--all-databases` does this for each database. The reasons:
+
+- A request with no edition sees the names of both editions. `SHOW TABLES` lists a renamed table two times, and the dump would hold its rows two times, with different values in a column whose type changed.
+- After the deadline of the migration, the server refuses a request with no edition (`CADB0858`). It answers the new edition until the migration ends.
+- The server counts a request with no edition as use of the previous edition, and then refuses `COMPLETE EDITION` (`CADB0859`). A dump of the new edition does not stop the completion.
+
+The warning is on standard error and in the footer of the dump, because the dump is not complete for the previous edition: it does not have the tables and the columns that the migration drops. To keep those too, also dump the previous edition by its name before its deadline.
+
+Notes:
+
+- **The restored database has no named edition.** `CREATE DATABASE` and `USE` take the database name without the edition, and a new database has the edition `base` only. A client that connects with `shop@v2` gets `CADB0853` there. It must connect with `shop`.
+- **`--as-of` before the migration.** Only rows travel back in time. A column that the migration added, or whose type it changed, has no value in the older rows, so the dump would hold `NULL` for it. While the migration is live, the dump refuses such an instant and names the previous edition, which can be dumped at that instant. After the completion, the dump warns.
+- **File names.** With `--output-directory`, the file is `shop.sql` when you name no edition, and `shop@base.sql` when you name one.
+- **Privileges.** `SHOW EDITIONS` needs `SELECT`. When the server refuses it, the dump warns and reads the database by its name alone.
+- **Grants.** `SHOW GRANTS` reports the name that a table or a database had when the grant was made. A grant that is older than a rename, in a migration or not, is written with the old name. Correct that name in the grants block before you load it.
+- A server older than schema editions is dumped as before.
 
 ## Users and grants
 

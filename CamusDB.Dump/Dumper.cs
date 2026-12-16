@@ -24,8 +24,8 @@ internal sealed partial class Dumper
 
     private readonly Options opts;
 
-    /// <summary>The database this dumper reads — the one its connection is scoped to.</summary>
-    private readonly string database;
+    /// <summary>The database, and the schema edition of it, that this dumper reads — what its connection is scoped to.</summary>
+    private readonly DatabaseSelector database;
 
     private readonly TextWriter output;
 
@@ -48,7 +48,7 @@ internal sealed partial class Dumper
     /// <summary>The instant the rows are read at, or null when the dump reads the latest data.</summary>
     private readonly PointInTime? pointInTime;
 
-    public Dumper(CamusConnection connection, CamusTransaction? transaction, Options opts, string database, PointInTime? pointInTime, TextWriter output, DumpWarnings warnings, DumpProgress progress)
+    public Dumper(CamusConnection connection, CamusTransaction? transaction, Options opts, DatabaseSelector database, PointInTime? pointInTime, TextWriter output, DumpWarnings warnings, DumpProgress progress)
     {
         this.connection = connection;
         this.transaction = transaction;
@@ -58,12 +58,12 @@ internal sealed partial class Dumper
         this.output = output;
         this.warnings = warnings;
         this.progress = progress;
-        this.overRest = ConnectionFactory.Describe(opts, database).Protocol == "rest";
+        this.overRest = ConnectionFactory.Describe(opts, database.ToString()).Protocol == "rest";
     }
 
     public async Task RunAsync(CancellationToken cancellationToken = default)
     {
-        (string endpoint, _, string protocol) = ConnectionFactory.Describe(opts, database);
+        (string endpoint, _, string protocol) = ConnectionFactory.Describe(opts, database.ToString());
 
         List<string> tables = await ResolveTablesAsync(cancellationToken).ConfigureAwait(false);
 
@@ -114,11 +114,11 @@ internal sealed partial class Dumper
 
         // With --all-databases the pair is not optional: each section has to create its database and then
         // point the client at it, or everything that follows would land in whichever database the client
-        // happened to connect to.
+        // happened to connect to. Both take the name without the edition, which belongs to the source.
         if (opts.CreateDatabase || opts.AllDatabases)
         {
-            output.WriteLine($"CREATE DATABASE IF NOT EXISTS {SqlLiteral.Identifier(database, "database")};");
-            output.WriteLine($"USE {UseTarget(database)};\n");
+            output.WriteLine($"CREATE DATABASE IF NOT EXISTS {SqlLiteral.Identifier(database.Name, "database")};");
+            output.WriteLine($"USE {UseTarget(database.Name)};\n");
         }
 
         // The server refuses to drop a table that another table references, so every child is dropped
@@ -556,7 +556,7 @@ internal sealed partial class Dumper
             output.WriteLine($"-- Procedures: {string.Join(", ", procedures.Select(p => p.Name))} (the target server needs inline_procedures_enabled)");
 
         if (opts.AllDatabases)
-            output.WriteLine($"-- One section of an --all-databases dump. The USE below switches to {database}; a client that does not read USE has to connect to it directly.");
+            output.WriteLine($"-- One section of an --all-databases dump. The USE below switches to {database.Name}; a client that does not read USE has to connect to it directly.");
 
         if (opts.SingleTransaction)
             output.WriteLine("-- Consistent snapshot: serializable read-only transaction");

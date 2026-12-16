@@ -48,6 +48,9 @@ internal sealed class DumpSession
     /// </summary>
     private readonly DumpWarnings accountWarnings;
 
+    /// <summary>What the choice of databases has to say. It belongs to the run, not to one database.</summary>
+    private readonly DumpWarnings databaseListWarnings;
+
     /// <summary>Guards the shared-directory warning, which belongs in the output once per run.</summary>
     private bool directoryWarned;
 
@@ -61,6 +64,7 @@ internal sealed class DumpSession
     {
         this.opts = opts;
         accountWarnings = new DumpWarnings(opts.Strict);
+        databaseListWarnings = new DumpWarnings(opts.Strict);
     }
 
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
@@ -80,7 +84,7 @@ internal sealed class DumpSession
             // same instant rather than at whatever moment its own scan happened to start.
             PointInTime? pointInTime = PointInTime.Resolve(opts);
 
-            List<string> databases = await DatabaseCatalog.ResolveAsync(opts, cancellationToken).ConfigureAwait(false);
+            List<string> databases = await DatabaseCatalog.ResolveAsync(opts, databaseListWarnings, cancellationToken).ConfigureAwait(false);
 
             // Read before any output file is opened, so a run that cannot read the accounts fails
             // before it writes a dump that would be missing them.
@@ -222,7 +226,15 @@ internal sealed class DumpSession
         DumpProgress progress,
         CancellationToken cancellationToken)
     {
-        await using CamusConnection connection = await ConnectionFactory.CreateAsync(opts, database, cancellationToken).ConfigureAwait(false);
+        EditionConnection opened = await EditionCatalog.OpenAsync(opts, DatabaseSelector.Parse(database), cancellationToken).ConfigureAwait(false);
+        await using CamusConnection connection = opened.Connection;
+
+        // With --no-data there are no rows to read, at any instant.
+        if (!opts.NoData)
+            EditionCatalog.CheckPointInTime(opened.Selector, opened.Edition, pointInTime, warnings);
+
+        // After the check, which can stop the dump: the note says what the dump holds.
+        EditionCatalog.NoteSelection(opened, warnings);
 
         // A dump spanning several tables is only self-consistent if every table is read from the same
         // snapshot; a serializable read-only transaction gives that without taking locks against writers.
@@ -233,7 +245,7 @@ internal sealed class DumpSession
 
         try
         {
-            Dumper dumper = new(connection, transaction, opts, database, pointInTime, output, warnings, progress);
+            Dumper dumper = new(connection, transaction, opts, opened.Selector, pointInTime, output, warnings, progress);
 
             await dumper.RunAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -470,6 +482,7 @@ internal sealed class DumpSession
     {
         bool several = collected.Count > 1;
 
+        databaseListWarnings.Report(Console.Error);
         accountWarnings.Report(Console.Error);
 
         foreach ((string database, DumpWarnings warnings) in collected)

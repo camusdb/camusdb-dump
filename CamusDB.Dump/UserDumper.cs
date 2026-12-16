@@ -118,11 +118,31 @@ internal static class UserDumper
         if (opts.AllUsers && opts.Users.Any())
             throw new DumpException("--users and --all-users cannot both be given: --all-users already exports every account.");
 
-        await using CamusConnection connection = await ConnectionFactory.CreateAsync(opts, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await using CamusConnection connection = await OpenAsync(opts, cancellationToken).ConfigureAwait(false);
 
         return opts.AllUsers
             ? await FetchAllAsync(opts, connection, warnings, cancellationToken).ConfigureAwait(false)
             : await FetchNamedAsync(opts, connection, ResolveNames(opts, warnings), warnings, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The connection that reads the accounts. An account belongs to no database, but <c>SHOW GRANTS</c> opens the
+    /// database of the connection, so this one selects the schema edition as the dump does: without it, the server
+    /// refuses the statement after the deadline of a migration (see <see cref="EditionCatalog"/>). A database that
+    /// does not exist is no obstacle. With <c>--all-databases</c>, the connection usually names the default one.
+    /// </summary>
+    private static async Task<CamusConnection> OpenAsync(Options opts, CancellationToken cancellationToken)
+    {
+        try
+        {
+            DatabaseSelector selector = DatabaseSelector.Parse(ConnectionFactory.Describe(opts).Database);
+
+            return (await EditionCatalog.OpenAsync(opts, selector, cancellationToken).ConfigureAwait(false)).Connection;
+        }
+        catch (CamusException exception) when (exception.Code == "CADB0010")
+        {
+            return await ConnectionFactory.CreateAsync(opts, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
