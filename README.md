@@ -9,7 +9,8 @@
 
 ## Installation
 
-`camus-dump` is a .NET tool and needs the [.NET 10 SDK](https://dotnet.microsoft.com/download):
+`camus-dump` is a .NET tool and needs the [.NET 10 or 11 SDK](https://dotnet.microsoft.com/download).
+The package has one build for .NET 10 and one build for .NET 11, and the SDK installs the build that fits.
 
 ```shell
 dotnet tool install --global CamusDB.Dump
